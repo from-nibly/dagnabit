@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Black-box tests against real SQLite and independent CLI processes."""
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+BIN = str(Path(os.environ.get('DAGNABIT_BIN', 'target/debug/dagnabit')).resolve())
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.db = self.root / 'tasks.db'
+        self.call('init', '--project', 'test', '--repo', str(self.root))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, *args, ok=True, stdin=None):
+        p = subprocess.run([BIN, '--db', str(self.db), *args], input=stdin,
+                           text=True, capture_output=True)
+        self.assertEqual(p.returncode == 0, ok, p.stdout + p.stderr)
+        return json.loads(p.stdout if p.returncode == 0 else p.stderr)
+
+    def add(self, name, *extra):
+        return self.call('task', 'add', '--id', name, '--title', name,
+                         '--description', 'scope', '--acceptance', 'verified', *extra)
+
+    def done(self, name):
+        return self.call('task', 'done', '--id', name, '--evidence', 'verified evidence')
+
+    def test_diamond(self):
+        self.add('a'); self.add('b', '--after', 'a'); self.add('c', '--after', 'a')
+        self.add('d', '--after', 'b', '--after', 'c')
+        self.assertEqual(self.call('ready')['result']['ready'], ['a'])
+        self.assertEqual(self.done('a')['newly_ready'], ['b', 'c'])
+        self.assertNotIn('d', self.done('b')['newly_ready'])
+        self.assertEqual(self.done('c')['newly_ready'], ['d'])
+
+    def test_external(self):
+        self.add('outside', '--execution', 'external', '--source', 'user-only:test')
+        self.add('inside', '--after', 'outside')
+        s = self.call('ready')['result']
+        self.assertEqual(s['ready'], [])
+        self.assertEqual(s['external_waiting'][0]['task'], 'inside')
+        self.call('task', 'start', '--id', 'outside', ok=False)
+        self.call('task', 'observe', '--id', 'outside', '--description', 'still open')
+        self.assertEqual(self.call('ready')['result']['ready'], [])
+        self.assertEqual(self.done('outside')['newly_ready'], ['inside'])
+
+    def test_markdown_and_holds(self):
+        self.add('a')
+        self.call('task', 'block', '--id', 'a', '--description-file', '-', stdin='# Decide\nDetails')
+        self.assertEqual(self.call('ready')['result']['ready'], [])
+        self.call('task', 'done', '--id', 'a', '--evidence', 'x', ok=False)
+        self.call('task', 'unblock', '--id', 'a', '--decision', 'approved', '--source', 'human:1')
+        self.assertEqual(self.call('ready')['result']['ready'], ['a'])
+        f = self.root / 'body.md'; f.write_text('# from file')
+        self.call('task', 'update', '--id', 'a', '--description-file', str(f)); f.unlink()
+        self.assertEqual(self.call('task', 'show', 'a')['result']['description'], '# from file')
+        self.call('task', 'update', '--id', 'a', '--description', 'x', '--description-file', '-', ok=False)
+
+    def test_cycles_missing_and_removal(self):
+        self.add('a'); self.add('b', '--after', 'a')
+        self.call('dep', 'add', 'a', 'b', '--reason', 'cycle', ok=False)
+        self.call('task', 'add', '--id', 'bad', '--title', 'bad', '--description', 'x', '--acceptance', 'x', '--after', 'missing', ok=False)
+        self.call('task', 'remove', '--id', 'a', '--reason', 'cancel', ok=False)
+        self.call('dep', 'remove', 'b', 'a', '--reason', 'no longer needed')
+        self.call('task', 'remove', '--id', 'a', '--reason', 'cancel')
+
+    def test_revisions_and_idempotency(self):
+        self.add('a')
+        args = ['--request-id', 'start-a', 'task', 'start', '--id', 'a', '--worker', 'session-1']
+        first = self.call(*args)
+        self.assertEqual(first, self.call(*args))
+        self.call('task', 'start', '--id', 'a', ok=False)
+        self.call('--request-id', 'start-a', 'task', 'done', '--id', 'a', '--evidence', 'x', ok=False)
+        self.call('--expect-revision', '0', 'task', 'update', '--id', 'a', '--title', 'new', ok=False)
+
+    def test_invariants(self):
+        self.add('a'); self.add('b', '--after', 'a')
+        self.call('task', 'done', '--id', 'b', '--evidence', 'too soon', ok=False)
+        self.done('a'); self.call('task', 'start', '--id', 'b')
+        self.call('task', 'reopen', '--id', 'a', '--reason', 'changed', ok=False)
+        self.add('c')
+        self.call('dep', 'add', 'b', 'c', '--reason', 'late', ok=False)
+
+    def test_concurrent_additions_and_busy(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda i: self.add(f't{i}'), range(24)))
+        self.assertEqual(len(self.call('graph')['result']), 24)
+        with sqlite3.connect(self.db) as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            self.call('--busy-timeout-ms', '1', 'task', 'start', '--id', 't0', ok=False)
+        self.call('task', 'start', '--id', 't0')
+
+    def test_invalid_inputs_leave_no_mutation(self):
+        self.add('a')
+        revision = self.call('status')['revision']
+        self.call('task', 'done', '--id', 'a', '--description', 'wrong flag', ok=False)
+        self.call('task', 'block', '--id', 'a', '--description', '   ', ok=False)
+        self.call('task', 'update', '--id', 'a', '--description-file', '-', '--acceptance-file', '-', ok=False)
+        self.assertEqual(self.call('status')['revision'], revision)
+        self.call('task', 'block', '--id', 'a', '--description', 'Need choice')
+        self.call('task', 'unblock', '--id', 'a', '--decision', 'Choose A', '--source', 'human:1')
+        history = json.dumps(self.call('history'))
+        self.assertIn('Need choice', history)
+        self.assertIn('Choose A', history)
+
+    def test_batch_and_backup(self):
+        self.add('a'); self.add('b', '--after', 'a'); self.add('c')
+        batch = self.root / 'batch.json'
+        batch.write_text(json.dumps([['dep','remove','b','a','--reason','rewire'], ['dep','add','b','c','--reason','rewire']]))
+        self.call('batch', '--file', str(batch))
+        self.assertEqual(self.call('task', 'show', 'b')['result']['after'], ['c'])
+        batch.write_text(json.dumps([['dep','remove','b','c','--reason','rewire'], ['dep','add','b','missing','--reason','rewire']]))
+        self.call('batch', '--file', str(batch), ok=False)
+        self.assertEqual(self.call('task', 'show', 'b')['result']['after'], ['c'])
+        destination = self.root / 'backup.db'
+        self.call('backup', str(destination))
+        with sqlite3.connect(destination) as db:
+            self.assertEqual(db.execute('pragma integrity_check').fetchone()[0], 'ok')
+
+if __name__ == '__main__':
+    unittest.main()

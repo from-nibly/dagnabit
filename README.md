@@ -29,7 +29,13 @@ dagnabit task start --id api --worker session-123
 dagnabit task done --id api --evidence 'Interface reviewed; evidence: ...'
 ```
 
-Completion reports newly ready work. Tasks declare prerequisites through repeatable
+Completion reports newly ready work. Completion/removal receipts also include
+`cleanup_guidance` for conductor-managed tasks: reconcile associated workers and
+worktrees, retain shared/unfinished resources, and clean up only with existing
+authority through the supported runtime/repository procedures. Dagnabit never
+stops workers or deletes worktrees itself. See the embedded guide's closeout checklist.
+
+Tasks declare prerequisites through repeatable
 `--after` flags; insertion order never creates dependencies. Use separate nodes at
 meaningful milestone handoffs to avoid serializing an entire ticket unnecessarily.
 The optional `worker` identifies the worker doing the work, not an owner/permission.

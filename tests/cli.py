@@ -112,6 +112,48 @@ class CliTests(unittest.TestCase):
         self.assertIn('Need choice', history)
         self.assertIn('Choose A', history)
 
+    def test_cleanup_guidance_on_closeout(self):
+        self.assertEqual(self.add('a')['cleanup_guidance'], [])
+        self.add('b')
+        self.call('task', 'start', '--id', 'a', '--worker', 'shared-session')
+        self.call('task', 'start', '--id', 'b', '--worker', 'shared-session')
+        marker = self.root / 'unmerged-work.txt'
+        marker.write_text('preserve this work')
+        args = ['--request-id', 'close-a', 'task', 'done', '--id', 'a', '--evidence', 'verified']
+        receipt = self.call(*args)
+        guidance = receipt['cleanup_guidance']
+        self.assertEqual(len(guidance), 1)
+        self.assertEqual(guidance[0]['task'], 'a')
+        self.assertEqual(guidance[0]['worker'], 'shared-session')
+        for phrase in ('other tasks', 'Verify ownership', 'acknowledgment',
+                       'unmerged work', 'no cleanup authority', 'stops or deletes nothing'):
+            self.assertIn(phrase, guidance[0]['instruction'])
+        self.assertEqual(self.call(*args), receipt)
+        self.assertEqual(self.call('task', 'show', 'b')['result']['state'], 'running')
+        self.assertEqual(marker.read_text(), 'preserve this work')
+        self.assertEqual(self.call('task', 'update', '--id', 'a', '--title', 'new title')['cleanup_guidance'], [])
+        self.add('outside', '--execution', 'external', '--source', 'user-only:test')
+        self.assertEqual(self.done('outside')['cleanup_guidance'], [])
+        self.add('unused')
+        removed = self.call('task', 'remove', '--id', 'unused', '--reason', 'out of scope')
+        self.assertEqual(removed['cleanup_guidance'][0]['task'], 'unused')
+        self.assertIsNone(removed['cleanup_guidance'][0]['worker'])
+
+    def test_batch_cleanup_and_embedded_guide(self):
+        self.add('a'); self.add('b')
+        batch = self.root / 'closeout.json'
+        batch.write_text(json.dumps([
+            ['task', 'done', '--id', 'a', '--evidence', 'verified'],
+            ['task', 'remove', '--id', 'b', '--reason', 'not needed'],
+        ]))
+        receipt = self.call('batch', '--file', str(batch))
+        self.assertEqual([g['task'] for g in receipt['cleanup_guidance']], ['a', 'b'])
+        guide = self.call('guide', 'conductor')['guide']
+        for phrase in ('Closeout: workers and worktrees', 'untracked/ignored files',
+                       'One worker/worktree may serve several tasks',
+                       'checkpoint and obtain acknowledgment', 'record', 'retained'):
+            self.assertIn(phrase.lower(), guide.lower())
+
     def test_batch_and_backup(self):
         self.add('a'); self.add('b', '--after', 'a'); self.add('c')
         batch = self.root / 'batch.json'

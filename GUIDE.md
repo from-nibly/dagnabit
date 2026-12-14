@@ -35,10 +35,40 @@ constraints, one writer per checkout, and approved worker/compute limits.
 4. Dispatch through your existing authorized conductor runtime.
 5. Reconcile evidence, then `task done --id ID --evidence TEXT`.
 6. Inspect newly_ready and dependents still waiting. Continue independent branches.
+7. Follow cleanup_guidance for completed/removed conductor tasks; reconcile their
+   workers and worktrees without interrupting resources still needed elsewhere.
 
 The conductor alone marks completion, including external work. Pending nodes may
 be completed directly when their acceptance evidence already exists and all
 prerequisites are done. Ticket closure is not proof of deployment or verification.
+
+## Closeout: workers and worktrees
+
+Completion/removal receipts include cleanup_guidance for conductor-managed tasks,
+including tasks without a worker reference. A missing worker does not prove there
+is no associated worktree. External completion never authorizes cleaning up another
+human's resources. Dagnabit does not stop workers, remove worktrees or track resource
+liveness; this is a conductor checklist, not automatic execution or a cleanup gate.
+A completed milestone may free dependent work while its worker/worktree is retained.
+
+- Resolve the associated sessions, worktrees, branches and remote resources from
+  the task brief and live runtime/Git evidence. Verify actual ownership, not labels.
+- Check whether other tasks, PRs, reviews, integration or rollout still need those
+  resources. One worker/worktree may serve several tasks; task closure alone does
+  not imply that the worker or checkout is finished. Keep needed resources alive.
+- For an owned worker no longer needed, checkpoint and obtain acknowledgment before
+  stopping it through the existing authorized runtime. Reconcile unknown liveness
+  or outstanding commands before cleanup; do not kill by a stale session reference.
+- Inspect checkout ownership, Git status (including untracked/ignored files),
+  unmerged commits and active/nested workers. Preserve unpublished work and evidence.
+  Use the repository's confirmed worktree-close procedure only within existing
+  cleanup authority. Do not force removal, discard data or use a recursive-delete
+  fallback. If safety or permission is uncertain, retain resources and ask the user.
+- Release any associated remote compute only when no longer needed and explicitly
+  covered by the charter's cleanup authority. Closing a task grants no new authority.
+- Record which resources were released or retained, why, and the next owner/action
+  in conductor state. Revisit retained resources at ticket/project closeout; do not
+  create a parallel editable task list or claim cleanup merely because a task is done.
 
 ## External dependencies
 

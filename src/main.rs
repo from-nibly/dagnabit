@@ -756,7 +756,17 @@ fn run(mut cli: Cli) -> Result<Value> {
                 serde_json::to_value(t).unwrap() != serde_json::to_value(before.get(&t.id)).unwrap()
             })
             .collect();
-        let receipt = json!({"schema_version":1,"database":path,"revision":rev+1,"result":changed,"newly_ready":ready.difference(&old).collect::<Vec<_>>(),"no_longer_ready":old.difference(&ready).collect::<Vec<_>>(),"status":summary(&tasks)});
+        let cleanup_guidance: Vec<Value> = changed.iter()
+            .filter(|t| t.execution == "conductor" && matches!(t.state.as_str(), "done" | "removed")
+                && before.get(&t.id).is_none_or(|previous| previous.state != t.state))
+            .map(|t| json!({
+                "task": t.id,
+                "worker": t.worker,
+                "next_command": "dagnabit guide conductor",
+                "instruction": "Reconcile associated workers and worktrees using the task brief and live runtime/Git evidence. Verify ownership and whether other tasks, PRs, reviews or rollout work still need them. Checkpoint and obtain acknowledgment before stopping an owned worker through the authorized runtime. Preserve dirty, untracked, ignored and unmerged work; use the repository's confirmed worktree-close procedure only when authorized and no longer needed. Record resources released or retained, why and the next owner/action in conductor state. Completion/removal grants no cleanup authority; dagnabit stops or deletes nothing."
+            }))
+            .collect();
+        let receipt = json!({"schema_version":1,"database":path,"revision":rev+1,"result":changed,"newly_ready":ready.difference(&old).collect::<Vec<_>>(),"no_longer_ready":old.difference(&ready).collect::<Vec<_>>(),"status":summary(&tasks),"cleanup_guidance":cleanup_guidance});
         tx.execute(
             "UPDATE project SET revision=?1,tasks=?2 WHERE id=1",
             params![rev + 1, serde_json::to_string(&tasks).unwrap()],

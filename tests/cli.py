@@ -154,6 +154,41 @@ class CliTests(unittest.TestCase):
                        'checkpoint and obtain acknowledgment', 'record', 'retained'):
             self.assertIn(phrase.lower(), guide.lower())
 
+    def test_mermaid_snapshot_and_escaping(self):
+        self.add('end')
+        self.add('b', '--after', 'end')
+        self.call('task', 'update', '--id', 'end', '--title', 'Bad"] --> injected["X\u0060 <script> %%{init}%%\nnext')
+        revision = self.call('status')['revision']
+        graph = self.call('graph', '--format', 'mermaid', '--json')
+        diagram = graph['result']
+        self.assertTrue(diagram.startswith('flowchart LR\n'))
+        self.assertIn('n1 --> n0', diagram)
+        self.assertNotIn('injected["', diagram)
+        self.assertNotIn('<script>', diagram)
+        self.assertNotIn('%%{', diagram)
+        self.assertIn('#34;', diagram)
+        self.assertIn('#96;', diagram)
+        self.assertEqual(graph, self.call('graph', '--format', 'mermaid', '--json'))
+        raw = subprocess.check_output([BIN, '--db', str(self.db), 'graph', '--format', 'mermaid'], text=True)
+        self.assertEqual(raw, diagram)
+        self.assertEqual(self.call('status')['revision'], revision)
+        self.assertEqual(self.call('graph')['result'], self.call('graph', '--format', 'json')['result'])
+        self.call('graph', '--format', 'invalid', ok=False)
+
+    def test_mermaid_states_and_empty(self):
+        self.assertIn('No tasks', self.call('graph', '--format', 'mermaid', '--json')['result'])
+        for name in ('ready', 'running', 'done', 'removed', 'held'):
+            self.add(name)
+        self.add('waiting', '--after', 'running')
+        self.add('external', '--execution', 'external', '--source', 'user-only:test')
+        self.call('task', 'start', '--id', 'running')
+        self.done('done')
+        self.call('task', 'remove', '--id', 'removed', '--reason', 'cancel')
+        self.call('task', 'block', '--id', 'held', '--description', 'Need decision')
+        diagram = self.call('graph', '--format', 'mermaid', '--json')['result']
+        for state in (' / ready', ' / running', ' / done', ' / removed', ' / awaiting human', ' / waiting', ' / pending / external'):
+            self.assertIn(state, diagram)
+
     def test_batch_and_backup(self):
         self.add('a'); self.add('b', '--after', 'a'); self.add('c')
         batch = self.root / 'batch.json'

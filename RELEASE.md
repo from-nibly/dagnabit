@@ -1,10 +1,8 @@
-# dagnabit v0.1.1
+# dagnabit v0.1.2
 
-- Completion and removal receipts now include cleanup guidance for conductor-managed tasks.
-- The embedded closeout checklist explains how to reconcile associated workers, worktrees and remote resources, preserve unfinished work, and retain resources still needed by other tasks.
-- Cleanup remains an explicitly authorized conductor action: dagnabit never stops workers or deletes worktrees itself.
-- Regression coverage includes shared workers, absent worker references, external tasks, atomic batches and idempotent retries.
+- Add read-only `graph --format mermaid` export with prerequisite-to-dependent arrows and task/state labels, including external work and human-decision holds.
+- Raw Mermaid is directly usable in .mmd files; `--json` retains the project/revision envelope with the diagram in `result`.
+- Existing JSON graph output remains the default. Removed tasks remain visible as historical nodes.
+- Internal node IDs and escaped labels prevent task punctuation from becoming diagram syntax. No renderer, network calls or automatic viewer launch.
 
-No database migration required. Existing v0.1.0 mutation receipts remain unchanged on replay.
-
-Linux x86-64 musl binary built and tested in GitHub Actions. Verify the archive against SHA256SUMS.
+No database migration required. Linux x86-64 musl binary built and tested in GitHub Actions; verify the archive against SHA256SUMS.

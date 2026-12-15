@@ -49,7 +49,11 @@ enum Command {
     },
     Status,
     Ready,
-    Graph,
+    /// Export a read-only graph snapshot. Mermaid is raw text unless --json is set.
+    Graph {
+        #[arg(long, value_enum, default_value_t = GraphFormat::Json)]
+        format: GraphFormat,
+    },
     Decisions,
     History,
     Explain {
@@ -73,6 +77,12 @@ enum Command {
         destination: PathBuf,
     },
 }
+#[derive(clap::ValueEnum, Clone, Debug, PartialEq)]
+enum GraphFormat {
+    Json,
+    Mermaid,
+}
+
 #[derive(Subcommand, Debug)]
 enum TaskCommand {
     Add(TaskArgs),
@@ -567,6 +577,69 @@ fn apply(c: &Command, ts: &mut Tasks) -> Result<()> {
     }
     Ok(())
 }
+fn mermaid(ts: &Tasks) -> String {
+    fn label(s: &str) -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_whitespace() || c.is_control() {
+                    " ".into()
+                } else if c.is_alphanumeric() || " -_.".contains(c) {
+                    c.to_string()
+                } else {
+                    format!("#{};", c as u32)
+                }
+            })
+            .collect()
+    }
+    let mut out = String::from("flowchart LR\n");
+    if ts.is_empty() {
+        out.push_str("  empty[\"No tasks\"]\n");
+        return out;
+    }
+    // Internal IDs keep task IDs and titles out of Mermaid syntax.
+    let ids: BTreeMap<&str, usize> = ts
+        .keys()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    for t in ts.values() {
+        let state = if t.state == "removed" {
+            "removed"
+        } else if t.hold.is_some() {
+            "awaiting human"
+        } else if ready(t, ts) {
+            "ready"
+        } else if t.state == "pending" && t.execution == "conductor" {
+            "waiting"
+        } else {
+            &t.state
+        };
+        let external = if t.execution == "external" {
+            " / external"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "  n{}[\"{} - {} / {}{}\"]\n",
+            ids[t.id.as_str()],
+            label(&t.id),
+            label(&t.title),
+            state,
+            external
+        ));
+    }
+    for t in ts.values() {
+        for p in &t.after {
+            out.push_str(&format!(
+                "  n{} --> n{}\n",
+                ids[p.as_str()],
+                ids[t.id.as_str()]
+            ));
+        }
+    }
+    out
+}
+
 fn summary(ts: &Tasks) -> Value {
     let external: Vec<Value> = ts.values().filter_map(|t| {
         let waiting: Vec<&Task> = t.after.iter().map(|id| &ts[id]).filter(|p| p.state != "done").collect();
@@ -795,7 +868,12 @@ fn run(mut cli: Cli) -> Result<Value> {
     let tx = db.transaction().map_err(|e| e.to_string())?;
     let (rev, tasks) = load(&tx)?;
     let result = match commands.first() {
-        Some(Command::Graph) => json!(tasks),
+        Some(Command::Graph {
+            format: GraphFormat::Json,
+        }) => json!(tasks),
+        Some(Command::Graph {
+            format: GraphFormat::Mermaid,
+        }) => json!(mermaid(&tasks)),
         Some(Command::Task {
             action: TaskCommand::Show { id },
         }) => json!(tasks.get(id).ok_or("not_found: task")?),
@@ -851,7 +929,15 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let raw_mermaid = !cli.json
+        && matches!(
+            &cli.command,
+            Some(Command::Graph {
+                format: GraphFormat::Mermaid
+            })
+        );
     match run(cli) {
+        Ok(v) if raw_mermaid => print!("{}", v["result"].as_str().expect("Mermaid graph result")),
         Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
         Err(e) => {
             eprintln!(

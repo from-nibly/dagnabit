@@ -51,7 +51,7 @@ the same convention. Contents live in SQLite, not the input files.
 
 ## Discovery and machine interface
 
-All output is JSON (`--json` is also accepted). A bare invocation with a selected
+Output is JSON (`--json` is also accepted), except explicit raw Mermaid export. A bare invocation with a selected
 database is a read-only dashboard. Without a database, it returns setup guidance.
 Use `task --help`, `dep --help`, `guide conductor`, `guide dependencies`, or
 `guide human-blocks`. Guide topics currently return the complete compact guide.
@@ -59,6 +59,11 @@ Use `task --help`, `dep --help`, `guide conductor`, `guide dependencies`, or
 Read commands: status, ready, graph, decisions, task show ID, explain ID, history.
 Task mutation IDs use `--id ID`; task show and explain use positional IDs.
 Graph is the full JSON snapshot; history returns the last 100 mutations.
+`dagnabit graph --format mermaid` emits a raw Mermaid flowchart with prerequisite
+arrows, titles, task states, human holds and external markers. Add `--json` to get
+the diagram in `result` alongside project/revision metadata. This read-only export
+includes removed tasks, escapes label punctuation, and never launches a viewer.
+Save it to a `.mmd` file or put it in a Mermaid Markdown fence to render it.
 See [GUIDE.md](GUIDE.md) for safe graph edits, atomic batches and recovery.
 
 Errors exit nonzero. Successful envelopes include schema_version and revision.

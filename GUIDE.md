@@ -11,8 +11,8 @@ permission to launch, publish, merge or deploy.
 Use a private directory outside checkouts and the Nix store. Set its permissions
 to 0700, then pass an explicit absolute --db path (or DAGNABIT_DB) to every caller.
 Initialize once: dagnabit --db /private/project/tasks.db init --project NAME --repo /absolute/repo
-No default database is silently selected. All output is JSON, including contextual
-next commands; --json is accepted for consistency with other agent CLIs.
+No default database is silently selected. Output is JSON, including contextual
+next commands, except explicit Mermaid export (raw text; --json restores an envelope).
 
 ## Plan minimal prerequisites
 
@@ -41,6 +41,19 @@ constraints, one writer per checkout, and approved worker/compute limits.
 The conductor alone marks completion, including external work. Pending nodes may
 be completed directly when their acceptance evidence already exists and all
 prerequisites are done. Ticket closure is not proof of deployment or verification.
+
+## Diagram the task graph
+
+Run `graph --format mermaid` to export raw Mermaid flowchart text, with arrows from
+prerequisites to dependents and labels for task ID, title, readiness/state, human
+holds and external execution. Removed tasks remain visible as historical nodes.
+`graph` and `graph --format json` keep the existing JSON snapshot interface.
+Use `graph --format mermaid --json` for the normal revision/project envelope with
+the diagram in `result`. Export is offline/read-only and never opens a viewer.
+Save raw output to a .mmd file, or place it inside a mermaid fence in Markdown.
+Rendering is the viewer's responsibility; large graphs may exceed viewer limits.
+Task punctuation is entity-escaped and control/whitespace normalized in labels;
+no descriptions, source links or worker/session identifiers are exported.
 
 ## Closeout: workers and worktrees
 

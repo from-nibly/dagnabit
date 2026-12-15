@@ -62,7 +62,11 @@ Graph is the full JSON snapshot; history returns the last 100 mutations.
 `dagnabit graph --format mermaid` emits a raw Mermaid flowchart with prerequisite
 arrows, titles, task states, human holds and external markers. Add `--json` to get
 the diagram in `result` alongside project/revision metadata. This read-only export
-includes removed tasks, escapes label punctuation, and never launches a viewer.
+escapes label punctuation and never launches a viewer. Mermaid flows top-down, with
+green done, yellow running, white pending conductor and blue unfinished external
+nodes. Done overrides external coloring; human-decision holds have red outlines.
+Dark text and explicit status labels complement color; long titles wrap.
+Removed tasks are hidden unless --include-removed is set (JSON remains unchanged).
 Save it to a `.mmd` file or put it in a Mermaid Markdown fence to render it.
 See [GUIDE.md](GUIDE.md) for safe graph edits, atomic batches and recovery.
 

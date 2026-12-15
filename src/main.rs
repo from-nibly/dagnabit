@@ -53,6 +53,9 @@ enum Command {
     Graph {
         #[arg(long, value_enum, default_value_t = GraphFormat::Json)]
         format: GraphFormat,
+        /// Include historical removed nodes in Mermaid output (JSON always includes them).
+        #[arg(long)]
+        include_removed: bool,
     },
     Decisions,
     History,
@@ -577,7 +580,7 @@ fn apply(c: &Command, ts: &mut Tasks) -> Result<()> {
     }
     Ok(())
 }
-fn mermaid(ts: &Tasks) -> String {
+fn mermaid(ts: &Tasks, include_removed: bool) -> String {
     fn label(s: &str) -> String {
         s.chars()
             .map(|c| {
@@ -591,50 +594,103 @@ fn mermaid(ts: &Tasks) -> String {
             })
             .collect()
     }
-    let mut out = String::from("flowchart LR\n");
-    if ts.is_empty() {
+    fn wrapped(s: &str) -> String {
+        let normalized: String = s
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let mut lines = Vec::new();
+        let mut line = String::new();
+        let mut width = 0;
+        for word in normalized.split_whitespace() {
+            if width > 0 && width + 1 + word.chars().count() > 36 {
+                lines.push(label(&line));
+                line.clear();
+                width = 0;
+            }
+            if width > 0 {
+                line.push(' ');
+                width += 1;
+            }
+            for c in word.chars() {
+                if width == 36 {
+                    lines.push(label(&line));
+                    line.clear();
+                    width = 0;
+                }
+                line.push(c);
+                width += 1;
+            }
+        }
+        if !line.is_empty() {
+            lines.push(label(&line));
+        }
+        lines.join("<br/>")
+    }
+    let mut out = String::from("flowchart TD\n");
+    let visible: Vec<&Task> = ts
+        .values()
+        .filter(|t| include_removed || t.state != "removed")
+        .collect();
+    if visible.is_empty() {
         out.push_str("  empty[\"No tasks\"]\n");
         return out;
     }
     // Internal IDs keep task IDs and titles out of Mermaid syntax.
-    let ids: BTreeMap<&str, usize> = ts
-        .keys()
+    let ids: BTreeMap<&str, usize> = visible
+        .iter()
         .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
+        .map(|(i, t)| (t.id.as_str(), i))
         .collect();
-    for t in ts.values() {
-        let state = if t.state == "removed" {
-            "removed"
-        } else if t.hold.is_some() {
-            "awaiting human"
-        } else if ready(t, ts) {
-            "ready"
-        } else if t.state == "pending" && t.execution == "conductor" {
-            "waiting"
-        } else {
-            &t.state
+    out.push_str("  classDef done fill:#dcfce7,color:#111827,stroke:#475569\n");
+    out.push_str("  classDef running fill:#fef9c3,color:#111827,stroke:#475569\n");
+    out.push_str("  classDef conductor fill:#ffffff,color:#111827,stroke:#475569\n");
+    out.push_str("  classDef external fill:#dbeafe,color:#111827,stroke:#475569\n");
+    out.push_str(
+        "  classDef removed fill:#f3f4f6,color:#111827,stroke:#6b7280,stroke-dasharray:5 5\n",
+    );
+    for t in &visible {
+        let state = match t.state.as_str() {
+            "removed" => "Removed",
+            "done" => "Done",
+            "running" => "Running",
+            _ if ready(t, ts) => "Ready",
+            _ if t.execution == "conductor" && t.hold.is_none() => "Waiting",
+            _ => "Pending",
         };
         let external = if t.execution == "external" {
-            " / external"
+            " / External"
         } else {
             ""
         };
+        let held = t.hold.is_some() && t.state != "removed" && t.state != "done";
+        let hold = if held {
+            "<br/>Awaiting human decision"
+        } else {
+            ""
+        };
+        let class = match t.state.as_str() {
+            "done" => "done",
+            "removed" => "removed",
+            _ if t.execution == "external" => "external",
+            "running" => "running",
+            _ => "conductor",
+        };
+        let id = ids[t.id.as_str()];
         out.push_str(&format!(
-            "  n{}[\"{} - {} / {}{}\"]\n",
-            ids[t.id.as_str()],
-            label(&t.id),
-            label(&t.title),
-            state,
-            external
+            "  n{id}[\"{}<br/>{}<br/>{state}{external}{hold}\"]\n  class n{id} {class}\n",
+            wrapped(&t.id),
+            wrapped(&t.title)
         ));
+        if held {
+            out.push_str(&format!("  style n{id} stroke:#b91c1c,stroke-width:3px\n"));
+        }
     }
-    for t in ts.values() {
+    for t in visible {
         for p in &t.after {
-            out.push_str(&format!(
-                "  n{} --> n{}\n",
-                ids[p.as_str()],
-                ids[t.id.as_str()]
-            ));
+            if let Some(parent) = ids.get(p.as_str()) {
+                out.push_str(&format!("  n{parent} --> n{}\n", ids[t.id.as_str()]));
+            }
         }
     }
     out
@@ -870,10 +926,13 @@ fn run(mut cli: Cli) -> Result<Value> {
     let result = match commands.first() {
         Some(Command::Graph {
             format: GraphFormat::Json,
-        }) => json!(tasks),
+            include_removed,
+        }) if !include_removed => json!(tasks),
         Some(Command::Graph {
             format: GraphFormat::Mermaid,
-        }) => json!(mermaid(&tasks)),
+            include_removed,
+        }) => json!(mermaid(&tasks, *include_removed)),
+        Some(Command::Graph { .. }) => return Err("invalid_input: --include-removed applies only to --format mermaid; JSON already includes all tasks".into()),
         Some(Command::Task {
             action: TaskCommand::Show { id },
         }) => json!(tasks.get(id).ok_or("not_found: task")?),
@@ -933,7 +992,8 @@ fn main() {
         && matches!(
             &cli.command,
             Some(Command::Graph {
-                format: GraphFormat::Mermaid
+                format: GraphFormat::Mermaid,
+                ..
             })
         );
     match run(cli) {

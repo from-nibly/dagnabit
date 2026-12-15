@@ -161,7 +161,7 @@ class CliTests(unittest.TestCase):
         revision = self.call('status')['revision']
         graph = self.call('graph', '--format', 'mermaid', '--json')
         diagram = graph['result']
-        self.assertTrue(diagram.startswith('flowchart LR\n'))
+        self.assertTrue(diagram.startswith('flowchart TD\n'))
         self.assertIn('n1 --> n0', diagram)
         self.assertNotIn('injected["', diagram)
         self.assertNotIn('<script>', diagram)
@@ -186,8 +186,43 @@ class CliTests(unittest.TestCase):
         self.call('task', 'remove', '--id', 'removed', '--reason', 'cancel')
         self.call('task', 'block', '--id', 'held', '--description', 'Need decision')
         diagram = self.call('graph', '--format', 'mermaid', '--json')['result']
-        for state in (' / ready', ' / running', ' / done', ' / removed', ' / awaiting human', ' / waiting', ' / pending / external'):
+        for state in ('<br/>Ready', '<br/>Running', '<br/>Done', '<br/>Awaiting human decision', '<br/>Waiting', '<br/>Pending / External'):
             self.assertIn(state, diagram)
+        self.assertNotIn('<br/>Removed', diagram)
+        included = self.call('graph', '--format', 'mermaid', '--include-removed', '--json')['result']
+        self.assertIn('<br/>Removed', included)
+        self.assertIn('removed', self.call('graph')['result'])
+        self.call('graph', '--include-removed', ok=False)
+
+    def test_mermaid_colors_and_wrapping(self):
+        for name in ('a-done', 'b-running', 'c-pending', 'd-external', 'e-held', 'f-ext-done'):
+            extra = ['--execution', 'external', '--source', 'user-only:test'] if 'ext' in name else []
+            self.add(name, *extra)
+        self.done('a-done'); self.done('f-ext-done')
+        self.call('task', 'start', '--id', 'b-running')
+        self.call('task', 'block', '--id', 'e-held', '--description', 'Decision')
+        title = 'A very long title with quotes " and <script> plus ' + 'X' * 80
+        self.call('task', 'update', '--id', 'c-pending', '--title', title)
+        diagram = self.call('graph', '--format', 'mermaid', '--json')['result']
+        for assignment in ('class n0 done', 'class n1 running', 'class n2 conductor',
+                           'class n3 external', 'class n4 conductor', 'class n5 done',
+                           'style n4 stroke:#b91c1c,stroke-width:3px'):
+            self.assertIn(assignment, diagram)
+        for color in ('#dcfce7', '#fef9c3', '#ffffff', '#dbeafe', 'color:#111827'):
+            self.assertIn(color, diagram)
+        self.assertNotIn('<script>', diagram)
+        self.assertNotIn('X' * 37, diagram)
+        self.assertIn('#34;', diagram)
+
+    def test_mermaid_removed_edges_and_empty(self):
+        self.add('a'); self.add('b', '--after', 'a')
+        self.call('task', 'remove', '--id', 'b', '--reason', 'cancel')
+        diagram = self.call('graph', '--format', 'mermaid', '--json')['result']
+        self.assertNotIn('-->', diagram)
+        included = self.call('graph', '--format', 'mermaid', '--include-removed', '--json')['result']
+        self.assertIn('n0 --> n1', included)
+        self.call('task', 'remove', '--id', 'a', '--reason', 'cancel')
+        self.assertIn('No tasks', self.call('graph', '--format', 'mermaid', '--json')['result'])
 
     def test_batch_and_backup(self):
         self.add('a'); self.add('b', '--after', 'a'); self.add('c')

@@ -1,8 +1,7 @@
-# dagnabit v0.1.2
+# dagnabit v0.1.3
 
-- Add read-only `graph --format mermaid` export with prerequisite-to-dependent arrows and task/state labels, including external work and human-decision holds.
-- Raw Mermaid is directly usable in .mmd files; `--json` retains the project/revision envelope with the diagram in `result`.
-- Existing JSON graph output remains the default. Removed tasks remain visible as historical nodes.
-- Internal node IDs and escaped labels prevent task punctuation from becoming diagram syntax. No renderer, network calls or automatic viewer launch.
+- Mermaid now flows top-down with green completed, yellow running, white pending conductor and blue unfinished external nodes. Completed external work is green.
+- Dark text, explicit status labels, separate ID/title/status lines and wrapped long titles improve readability. Human-decision holds use a red outline without changing the underlying fill.
+- Removed tasks are hidden by default in Mermaid. Use `graph --format mermaid --include-removed` for dashed gray historical nodes/edges. JSON graph snapshots still include all tasks.
 
-No database migration required. Linux x86-64 musl binary built and tested in GitHub Actions; verify the archive against SHA256SUMS.
+No database migration required. Linux x86-64 musl binary built and tested in GitHub Actions. Verify archives against SHA256SUMS.

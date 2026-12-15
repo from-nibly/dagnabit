@@ -45,8 +45,13 @@ prerequisites are done. Ticket closure is not proof of deployment or verificatio
 ## Diagram the task graph
 
 Run `graph --format mermaid` to export raw Mermaid flowchart text, with arrows from
-prerequisites to dependents and labels for task ID, title, readiness/state, human
-holds and external execution. Removed tasks remain visible as historical nodes.
+prerequisites to dependents, flowing top-down. Labels put the ID, wrapped title and
+explicit status on separate lines. Completed tasks are green, running tasks yellow,
+pending conductor work white, and unfinished external work blue; completion takes
+precedence over external coloring. Dark text on light fills keeps labels readable.
+Human-decision holds add a red outline without changing the underlying fill.
+Removed tasks are hidden by default; add --include-removed to show their historical
+nodes and edges in dashed gray styling. JSON snapshots still include all tasks.
 `graph` and `graph --format json` keep the existing JSON snapshot interface.
 Use `graph --format mermaid --json` for the normal revision/project envelope with
 the diagram in `result`. Export is offline/read-only and never opens a viewer.

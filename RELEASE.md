@@ -1,7 +1,9 @@
-# dagnabit v0.1.3
+# dagnabit v0.1.4
 
-- Mermaid now flows top-down with green completed, yellow running, white pending conductor and blue unfinished external nodes. Completed external work is green.
-- Dark text, explicit status labels, separate ID/title/status lines and wrapped long titles improve readability. Human-decision holds use a red outline without changing the underlying fill.
-- Removed tasks are hidden by default in Mermaid. Use `graph --format mermaid --include-removed` for dashed gray historical nodes/edges. JSON graph snapshots still include all tasks.
+- Add `graph --format mermaid --outstanding-only`: pending/running tasks plus direct prerequisites, including completed context but not older completed ancestors.
+- Add repeatable `--exclude ID` diagram filters. Hide selected nodes and prune upstream branches used only by excluded work, retaining shared prerequisites and original non-excluded endpoints. Excluding an intermediate node cuts its upstream path without inventing replacement edges.
+- Filters compose, are read-only, and never change task readiness or satisfy hidden prerequisites. JSON snapshots remain unfiltered; `--json` wraps the filtered Mermaid diagram with revision metadata.
 
-No database migration required. Linux x86-64 musl binary built and tested in GitHub Actions. Verify archives against SHA256SUMS.
+Includes v0.1.3's top-down status colors, wrapped labels, human-decision outlines and historical-node toggle for installations upgrading from v0.1.2.
+
+No database migration required. Linux x86-64 musl binary built/tested in GitHub Actions; verify archives against SHA256SUMS.

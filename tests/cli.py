@@ -224,6 +224,80 @@ class CliTests(unittest.TestCase):
         self.call('task', 'remove', '--id', 'a', '--reason', 'cancel')
         self.assertIn('No tasks', self.call('graph', '--format', 'mermaid', '--json')['result'])
 
+    def test_mermaid_outstanding_and_immediate_prerequisites(self):
+        self.add('a-ancestor')
+        self.add('b-context', '--after', 'a-ancestor')
+        self.add('c-running', '--after', 'b-context')
+        self.add('d-pending', '--after', 'c-running')
+        self.add('e-unrelated')
+        self.add('f-removed')
+        self.add('g-external', '--execution', 'external', '--source', 'user-only:test')
+        self.add('h-held')
+        for name in ('a-ancestor', 'b-context', 'e-unrelated'):
+            self.done(name)
+        self.call('task', 'start', '--id', 'c-running')
+        self.call('task', 'remove', '--id', 'f-removed', '--reason', 'cancel')
+        self.call('task', 'block', '--id', 'h-held', '--description', 'Need human')
+        revision = self.call('status')['revision']
+        diagram = self.call('graph', '--format', 'mermaid', '--outstanding-only', '--json')['result']
+        for name in ('b-context', 'c-running', 'd-pending', 'g-external', 'h-held'):
+            self.assertIn(name + '<br/>', diagram)
+        for name in ('a-ancestor', 'e-unrelated', 'f-removed'):
+            self.assertNotIn(name + '<br/>', diagram)
+        self.assertIn('class n0 done', diagram)
+        self.assertIn('n0 --> n1', diagram)
+        self.assertIn('n1 --> n2', diagram)
+        self.assertEqual(self.call('status')['revision'], revision)
+        self.assertIn('a-ancestor<br/>', self.call('graph', '--format', 'mermaid', '--json')['result'])
+        self.call('graph', '--outstanding-only', ok=False)
+        self.call('graph', '--format', 'mermaid', '--outstanding-only', '--include-removed', ok=False)
+
+    def test_mermaid_no_outstanding_tasks(self):
+        self.add('finished'); self.done('finished')
+        diagram = self.call('graph', '--format', 'mermaid', '--outstanding-only', '--json')['result']
+        self.assertIn('No outstanding tasks', diagram)
+        self.assertNotIn('finished', diagram)
+
+    def test_mermaid_exclude_prunes_only_unshared_prerequisites(self):
+        self.add('a-shared')
+        self.add('b-old')
+        self.add('c-private', '--after', 'b-old')
+        self.add('d-excluded', '--after', 'a-shared', '--after', 'c-private')
+        self.add('e-retained', '--after', 'a-shared')
+        self.add('f-independent')
+        before = self.call('graph')
+        diagram = self.call('graph', '--format', 'mermaid', '--exclude', 'd-excluded', '--json')['result']
+        for name in ('a-shared', 'e-retained', 'f-independent'):
+            self.assertIn(name + '<br/>', diagram)
+        for name in ('b-old', 'c-private', 'd-excluded'):
+            self.assertNotIn(name + '<br/>', diagram)
+        self.assertIn('n0 --> n1', diagram)
+        self.assertEqual(before, self.call('graph'))
+        both = self.call('graph', '--format', 'mermaid', '--exclude', 'd-excluded', '--exclude', 'e-retained', '--json')['result']
+        self.assertNotIn('a-shared<br/>', both)
+        self.assertIn('f-independent<br/>', both)
+        repeated = self.call('graph', '--format', 'mermaid', '--exclude', 'd-excluded', '--exclude', 'd-excluded', '--json')['result']
+        self.assertEqual(diagram, repeated)
+
+    def test_mermaid_exclude_internal_and_outstanding(self):
+        self.add('a'); self.add('b', '--after', 'a'); self.add('c', '--after', 'b')
+        self.done('a'); self.done('b')
+        diagram = self.call('graph', '--format', 'mermaid', '--outstanding-only', '--exclude', 'b', '--json')['result']
+        self.assertNotIn('b<br/>', diagram)
+        self.assertNotIn('a<br/>', diagram)
+        self.assertIn('c<br/>', diagram)
+        self.assertIn('<br/>Ready', diagram)
+        self.assertNotIn('-->', diagram)
+        self.call('task', 'reopen', '--id', 'b', '--reason', 'needs more work')
+        waiting = self.call('graph', '--format', 'mermaid', '--outstanding-only', '--exclude', 'b', '--json')['result']
+        self.assertIn('<br/>Waiting', waiting)
+        self.assertNotIn('b<br/>', waiting)
+        empty = self.call('graph', '--format', 'mermaid', '--outstanding-only', '--exclude', 'c', '--json')['result']
+        self.assertIn('No tasks in this view', empty)
+        self.call('graph', '--format', 'mermaid', '--exclude', 'missing', ok=False)
+        self.call('graph', '--exclude', 'c', ok=False)
+        self.assertEqual(self.call('task', 'show', 'c')['result']['state'], 'pending')
+
     def test_batch_and_backup(self):
         self.add('a'); self.add('b', '--after', 'a'); self.add('c')
         batch = self.root / 'batch.json'

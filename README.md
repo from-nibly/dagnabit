@@ -67,6 +67,14 @@ green done, yellow running, white pending conductor and blue unfinished external
 nodes. Done overrides external coloring; human-decision holds have red outlines.
 Dark text and explicit status labels complement color; long titles wrap.
 Removed tasks are hidden unless --include-removed is set (JSON remains unchanged).
+Add --outstanding-only to show pending/running tasks and their immediate
+prerequisites, including completed prerequisites but not their older completed
+ancestors. This Mermaid-only filter cannot be combined with --include-removed.
+Repeat --exclude ID to hide nodes and prune prerequisite branches used only by
+excluded work; shared prerequisites stay. Original non-excluded endpoints remain,
+including independent tasks. Excluding an intermediate node cuts its upstream
+path without reconnecting edges or changing the downstream task's real readiness.
+This composes with --outstanding-only and never edits the database.
 Save it to a `.mmd` file or put it in a Mermaid Markdown fence to render it.
 See [GUIDE.md](GUIDE.md) for safe graph edits, atomic batches and recovery.
 

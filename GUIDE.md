@@ -52,6 +52,21 @@ precedence over external coloring. Dark text on light fills keeps labels readabl
 Human-decision holds add a red outline without changing the underlying fill.
 Removed tasks are hidden by default; add --include-removed to show their historical
 nodes and edges in dashed gray styling. JSON snapshots still include all tasks.
+Use --outstanding-only to focus on pending/running tasks (including external work
+and human holds) plus their direct prerequisites, even when done. Older completed
+ancestors and unrelated finished tasks are omitted. It cannot be combined with
+--include-removed and affects only Mermaid; --json still provides its envelope.
+
+Use repeatable --exclude ID to hide selected nodes. Within the selected view,
+retain the original endpoints (tasks with no displayed dependents) that are not
+excluded, then follow their prerequisites without crossing excluded nodes. This
+prunes prerequisite branches used only by excluded work, retaining shared ones
+and independent endpoints. Excluding an intermediate task leaves its downstream
+work visible, but cuts that path to upstream prerequisites; no replacement edges
+are invented. Unknown IDs are errors. This combines with --outstanding-only and
+never pulls in ancestors outside that view. Exclusions are display-only: they do
+not delete tasks, satisfy prerequisites or change readiness/status. Never use a
+filtered diagram alone as evidence that work is ready.
 `graph` and `graph --format json` keep the existing JSON snapshot interface.
 Use `graph --format mermaid --json` for the normal revision/project envelope with
 the diagram in `result`. Export is offline/read-only and never opens a viewer.

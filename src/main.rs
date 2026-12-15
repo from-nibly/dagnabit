@@ -56,6 +56,12 @@ enum Command {
         /// Include historical removed nodes in Mermaid output (JSON always includes them).
         #[arg(long)]
         include_removed: bool,
+        /// Show unfinished tasks and their direct prerequisites in Mermaid output.
+        #[arg(long, conflicts_with = "include_removed")]
+        outstanding_only: bool,
+        /// Hide a node and prerequisite branches needed only by excluded work (repeatable).
+        #[arg(long)]
+        exclude: Vec<String>,
     },
     Decisions,
     History,
@@ -580,7 +586,17 @@ fn apply(c: &Command, ts: &mut Tasks) -> Result<()> {
     }
     Ok(())
 }
-fn mermaid(ts: &Tasks, include_removed: bool) -> String {
+fn mermaid(
+    ts: &Tasks,
+    include_removed: bool,
+    outstanding_only: bool,
+    exclude: &[String],
+) -> Result<String> {
+    for id in exclude {
+        if !ts.contains_key(id) {
+            return Err(format!("not_found: excluded task {id}"));
+        }
+    }
     fn label(s: &str) -> String {
         s.chars()
             .map(|c| {
@@ -628,13 +644,46 @@ fn mermaid(ts: &Tasks, include_removed: bool) -> String {
         lines.join("<br/>")
     }
     let mut out = String::from("flowchart TD\n");
-    let visible: Vec<&Task> = ts
+    let outstanding: BTreeSet<&str> = ts
         .values()
-        .filter(|t| include_removed || t.state != "removed")
+        .filter(|t| matches!(t.state.as_str(), "pending" | "running"))
+        .flat_map(|t| std::iter::once(t.id.as_str()).chain(t.after.iter().map(String::as_str)))
         .collect();
+    let mut visible: Vec<&Task> = ts
+        .values()
+        .filter(|t| {
+            (include_removed || t.state != "removed")
+                && (!outstanding_only || outstanding.contains(t.id.as_str()))
+        })
+        .collect();
+    if !exclude.is_empty() {
+        let candidates: BTreeSet<&str> = visible.iter().map(|t| t.id.as_str()).collect();
+        let prerequisites: BTreeSet<&str> = visible
+            .iter()
+            .flat_map(|t| t.after.iter().map(String::as_str))
+            .collect();
+        // Preserve original endpoints, not newly exposed orphan prerequisites.
+        let mut pending: Vec<&str> = candidates.difference(&prerequisites).copied().collect();
+        let excluded: BTreeSet<&str> = exclude.iter().map(String::as_str).collect();
+        let mut retained = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !candidates.contains(id) || excluded.contains(id) || !retained.insert(id) {
+                continue;
+            }
+            pending.extend(ts[id].after.iter().map(String::as_str));
+        }
+        visible.retain(|t| retained.contains(t.id.as_str()));
+        out.push_str("  %% Display-only exclusions; readiness still uses the full task graph.\n");
+    }
     if visible.is_empty() {
-        out.push_str("  empty[\"No tasks\"]\n");
-        return out;
+        out.push_str(if !exclude.is_empty() {
+            "  empty[\"No tasks in this view\"]\n"
+        } else if outstanding_only {
+            "  empty[\"No outstanding tasks\"]\n"
+        } else {
+            "  empty[\"No tasks\"]\n"
+        });
+        return Ok(out);
     }
     // Internal IDs keep task IDs and titles out of Mermaid syntax.
     let ids: BTreeMap<&str, usize> = visible
@@ -693,7 +742,7 @@ fn mermaid(ts: &Tasks, include_removed: bool) -> String {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 fn summary(ts: &Tasks) -> Value {
@@ -927,12 +976,16 @@ fn run(mut cli: Cli) -> Result<Value> {
         Some(Command::Graph {
             format: GraphFormat::Json,
             include_removed,
-        }) if !include_removed => json!(tasks),
+            outstanding_only,
+            exclude,
+        }) if !include_removed && !outstanding_only && exclude.is_empty() => json!(tasks),
         Some(Command::Graph {
             format: GraphFormat::Mermaid,
             include_removed,
-        }) => json!(mermaid(&tasks, *include_removed)),
-        Some(Command::Graph { .. }) => return Err("invalid_input: --include-removed applies only to --format mermaid; JSON already includes all tasks".into()),
+            outstanding_only,
+            exclude,
+        }) => json!(mermaid(&tasks, *include_removed, *outstanding_only, exclude)?),
+        Some(Command::Graph { .. }) => return Err("invalid_input: --include-removed, --outstanding-only and --exclude apply only to --format mermaid; JSON snapshots include all tasks".into()),
         Some(Command::Task {
             action: TaskCommand::Show { id },
         }) => json!(tasks.get(id).ok_or("not_found: task")?),
